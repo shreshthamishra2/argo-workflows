@@ -3,13 +3,12 @@ package sensor
 import (
 	"context"
 	"encoding/json"
-	"io"
 
 	eventsv1a1 "github.com/argoproj/argo-events/pkg/apis/events/v1alpha1"
 	"google.golang.org/grpc/codes"
 	corev1 "k8s.io/api/core/v1"
-	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/watch"
 
 	sensorpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/sensor"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
@@ -106,24 +105,9 @@ func (s *sensorServer) WatchSensors(in *sensorpkg.ListSensorsRequest, srv sensor
 	if err != nil {
 		return sutils.ToStatusError(err, codes.Internal)
 	}
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case event, open := <-watcher.ResultChan():
-			if !open {
-				return sutils.ToStatusError(io.EOF, codes.ResourceExhausted)
-			}
-			es, ok := event.Object.(*eventsv1a1.Sensor)
-			if !ok {
-				return sutils.ToStatusError(apierr.FromObject(event.Object), codes.Internal)
-			}
-			err := srv.Send(&sensorpkg.SensorWatchEvent{Type: string(event.Type), Object: es})
-			if err != nil {
-				return sutils.ToStatusError(err, codes.Internal)
-			}
-		}
-	}
+	return sutils.RelayWatchEvents(ctx, watcher, func(eventType watch.EventType, sensor *eventsv1a1.Sensor) error {
+		return srv.Send(&sensorpkg.SensorWatchEvent{Type: string(eventType), Object: sensor})
+	})
 }
 
 // NewSensorServer returns a new sensorServer instance

@@ -1601,8 +1601,9 @@ func (wfc *WorkflowController) getPodPhaseMetrics(ctx context.Context) map[strin
 	return make(map[string]int64)
 }
 
-func (wfc *WorkflowController) newWorkflowTaskSetInformer() wfextvv1alpha1.WorkflowTaskSetInformer {
-	informer := externalversions.NewSharedInformerFactoryWithOptions(
+// newArgoInformers returns the Argoproj informers for the managed namespace, filtered by instance ID
+func (wfc *WorkflowController) newArgoInformers() wfextvv1alpha1.Interface {
+	return externalversions.NewSharedInformerFactoryWithOptions(
 		wfc.wfclientset,
 		workflowTaskSetResyncPeriod,
 		externalversions.WithNamespace(wfc.GetManagedNamespace()),
@@ -1610,9 +1611,13 @@ func (wfc *WorkflowController) newWorkflowTaskSetInformer() wfextvv1alpha1.Workf
 			r := util.InstanceIDRequirement(wfc.Config.InstanceID)
 			x.LabelSelector = r.String()
 		}),
-		externalversions.WithTransform(informerutil.StripManagedFields)).Argoproj().V1alpha1().WorkflowTaskSets()
+		externalversions.WithTransform(informerutil.StripManagedFields)).Argoproj().V1alpha1()
+}
+
+// enqueueWorkflowOnUpdate requeues the owning workflow whenever an informed object is updated
+func (wfc *WorkflowController) enqueueWorkflowOnUpdate(informer cache.SharedIndexInformer) {
 	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
-	informer.Informer().AddEventHandler(
+	informer.AddEventHandler(
 		cache.ResourceEventHandlerFuncs{
 			UpdateFunc: func(old, newObj any) {
 				key, err := cache.MetaNamespaceKeyFunc(newObj)
@@ -1621,29 +1626,17 @@ func (wfc *WorkflowController) newWorkflowTaskSetInformer() wfextvv1alpha1.Workf
 				}
 			},
 		})
+}
+
+func (wfc *WorkflowController) newWorkflowTaskSetInformer() wfextvv1alpha1.WorkflowTaskSetInformer {
+	informer := wfc.newArgoInformers().WorkflowTaskSets()
+	wfc.enqueueWorkflowOnUpdate(informer.Informer())
 	return informer
 }
 
 func (wfc *WorkflowController) newArtGCTaskInformer() wfextvv1alpha1.WorkflowArtifactGCTaskInformer {
-	informer := externalversions.NewSharedInformerFactoryWithOptions(
-		wfc.wfclientset,
-		workflowTaskSetResyncPeriod,
-		externalversions.WithNamespace(wfc.GetManagedNamespace()),
-		externalversions.WithTweakListOptions(func(x *metav1.ListOptions) {
-			r := util.InstanceIDRequirement(wfc.Config.InstanceID)
-			x.LabelSelector = r.String()
-		}),
-		externalversions.WithTransform(informerutil.StripManagedFields)).Argoproj().V1alpha1().WorkflowArtifactGCTasks()
-	//nolint:errcheck // the error only happens if the informer was stopped, and it hasn't even started (https://github.com/kubernetes/client-go/blob/46588f2726fa3e25b1704d6418190f424f95a990/tools/cache/shared_informer.go#L580)
-	informer.Informer().AddEventHandler(
-		cache.ResourceEventHandlerFuncs{
-			UpdateFunc: func(old, newObj any) {
-				key, err := cache.MetaNamespaceKeyFunc(newObj)
-				if err == nil {
-					wfc.wfQueue.AddRateLimited(key)
-				}
-			},
-		})
+	informer := wfc.newArgoInformers().WorkflowArtifactGCTasks()
+	wfc.enqueueWorkflowOnUpdate(informer.Informer())
 	return informer
 }
 
