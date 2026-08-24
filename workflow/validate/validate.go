@@ -396,40 +396,32 @@ func validateExecutorPlugins(wfSpec wfv1.WorkflowSpec) error {
 	return nil
 }
 
-// WorkflowTemplate accepts a workflow template and performs validation against it.
-func WorkflowTemplate(ctx context.Context, wftmplGetter templateresolution.WorkflowTemplateNamespacedGetter, cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter, wftmpl *wfv1.WorkflowTemplate, wfDefaults *wfv1.Workflow, opts Opts) error {
-	if len(wftmpl.Name) > maxCharsInObjectName {
-		return fmt.Errorf("workflow template name %q must not be more than 63 characters long (currently %d)", wftmpl.Name, len(wftmpl.Name))
+// workflowTemplate validates a workflow spec taken from a (cluster) workflow template of the given description.
+func workflowTemplate(ctx context.Context, wftmplGetter templateresolution.WorkflowTemplateNamespacedGetter, cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter, tmpl v1.Object, spec wfv1.WorkflowSpec, description string, wfDefaults *wfv1.Workflow, opts Opts) error {
+	if len(tmpl.GetName()) > maxCharsInObjectName {
+		return fmt.Errorf("%s name %q must not be more than 63 characters long (currently %d)", description, tmpl.GetName(), len(tmpl.GetName()))
 	}
 
 	wf := &wfv1.Workflow{
 		ObjectMeta: v1.ObjectMeta{
-			Labels:      wftmpl.Labels,
-			Annotations: wftmpl.Annotations,
+			Labels:      tmpl.GetLabels(),
+			Annotations: tmpl.GetAnnotations(),
 		},
-		Spec: wftmpl.Spec,
+		Spec: spec,
 	}
 	opts.IgnoreEntrypoint = wf.Spec.Entrypoint == ""
 	opts.WorkflowTemplateValidation = true
 	return Workflow(ctx, wftmplGetter, cwftmplGetter, wf, wfDefaults, opts)
 }
 
+// WorkflowTemplate accepts a workflow template and performs validation against it.
+func WorkflowTemplate(ctx context.Context, wftmplGetter templateresolution.WorkflowTemplateNamespacedGetter, cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter, wftmpl *wfv1.WorkflowTemplate, wfDefaults *wfv1.Workflow, opts Opts) error {
+	return workflowTemplate(ctx, wftmplGetter, cwftmplGetter, wftmpl, wftmpl.Spec, "workflow template", wfDefaults, opts)
+}
+
 // ClusterWorkflowTemplate accepts a cluster workflow template and performs validation against it.
 func ClusterWorkflowTemplate(ctx context.Context, wftmplGetter templateresolution.WorkflowTemplateNamespacedGetter, cwftmplGetter templateresolution.ClusterWorkflowTemplateGetter, cwftmpl *wfv1.ClusterWorkflowTemplate, wfDefaults *wfv1.Workflow, opts Opts) error {
-	if len(cwftmpl.Name) > maxCharsInObjectName {
-		return fmt.Errorf("cluster workflow template name %q must not be more than 63 characters long (currently %d)", cwftmpl.Name, len(cwftmpl.Name))
-	}
-
-	wf := &wfv1.Workflow{
-		ObjectMeta: v1.ObjectMeta{
-			Labels:      cwftmpl.Labels,
-			Annotations: cwftmpl.Annotations,
-		},
-		Spec: cwftmpl.Spec,
-	}
-	opts.IgnoreEntrypoint = wf.Spec.Entrypoint == ""
-	opts.WorkflowTemplateValidation = true
-	return Workflow(ctx, wftmplGetter, cwftmplGetter, wf, wfDefaults, opts)
+	return workflowTemplate(ctx, wftmplGetter, cwftmplGetter, cwftmpl, cwftmpl.Spec, "cluster workflow template", wfDefaults, opts)
 }
 
 // CronWorkflow validates a CronWorkflow

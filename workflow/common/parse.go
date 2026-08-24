@@ -118,78 +118,44 @@ func toWorkflowTypeJSON(body []byte, kind string, strict bool) (metav1.Object, e
 	return v, jsonpkg.Unmarshal(body, v)
 }
 
-// SplitWorkflowYAMLFile is a helper to split a body into multiple workflow objects
-func SplitWorkflowYAMLFile(ctx context.Context, body []byte, strict bool) ([]wfv1.Workflow, error) {
+// splitYAMLFile splits a body into multiple objects of kind T, ignoring objects of any other kind
+func splitYAMLFile[T any, PT interface {
+	*T
+	metav1.Object
+}](ctx context.Context, body []byte, strict bool, kind string) ([]T, error) {
 	log := logging.RequireLoggerFromContext(ctx)
-	manifests := make([]wfv1.Workflow, 0)
+	manifests := make([]T, 0)
 	for _, res := range ParseObjects(ctx, body, strict) {
 		obj, err := res.Object, res.Err
-		v, ok := obj.(*wfv1.Workflow)
+		v, ok := obj.(PT)
 		if !ok {
-			log.WithField("name", obj.GetName()).Warn(ctx, "Object is not of kind Workflow. Ignoring...")
+			log.WithField("name", obj.GetName()).Warn(ctx, "Object is not of kind "+kind+". Ignoring...")
 			continue
 		}
-		if err != nil { // only returns parsing errors for workflow types
+		if err != nil { // only returns parsing errors for the requested kind
 			return nil, err
 		}
 		manifests = append(manifests, *v)
 	}
 	return manifests, nil
+}
+
+// SplitWorkflowYAMLFile is a helper to split a body into multiple workflow objects
+func SplitWorkflowYAMLFile(ctx context.Context, body []byte, strict bool) ([]wfv1.Workflow, error) {
+	return splitYAMLFile[wfv1.Workflow](ctx, body, strict, wf.WorkflowKind)
 }
 
 // SplitWorkflowTemplateYAMLFile is a helper to split a body into multiple workflow template objects
 func SplitWorkflowTemplateYAMLFile(ctx context.Context, body []byte, strict bool) ([]wfv1.WorkflowTemplate, error) {
-	log := logging.RequireLoggerFromContext(ctx)
-	manifests := make([]wfv1.WorkflowTemplate, 0)
-	for _, res := range ParseObjects(ctx, body, strict) {
-		obj, err := res.Object, res.Err
-		v, ok := obj.(*wfv1.WorkflowTemplate)
-		if !ok {
-			log.WithField("name", obj.GetName()).Warn(ctx, "Object is not of kind WorkflowTemplate. Ignoring...")
-			continue
-		}
-		if err != nil { // only returns parsing errors for template types
-			return nil, err
-		}
-		manifests = append(manifests, *v)
-	}
-	return manifests, nil
+	return splitYAMLFile[wfv1.WorkflowTemplate](ctx, body, strict, wf.WorkflowTemplateKind)
 }
 
-// SplitCronWorkflowYAMLFile is a helper to split a body into multiple workflow template objects
+// SplitCronWorkflowYAMLFile is a helper to split a body into multiple cron workflow objects
 func SplitCronWorkflowYAMLFile(ctx context.Context, body []byte, strict bool) ([]wfv1.CronWorkflow, error) {
-	log := logging.RequireLoggerFromContext(ctx)
-	manifests := make([]wfv1.CronWorkflow, 0)
-	for _, res := range ParseObjects(ctx, body, strict) {
-		obj, err := res.Object, res.Err
-		v, ok := obj.(*wfv1.CronWorkflow)
-		if !ok {
-			log.WithField("name", obj.GetName()).Warn(ctx, "Object is not of kind CronWorkflow. Ignoring...")
-			continue
-		}
-		if err != nil { // only returns parsing errors for cron types
-			return nil, err
-		}
-		manifests = append(manifests, *v)
-	}
-	return manifests, nil
+	return splitYAMLFile[wfv1.CronWorkflow](ctx, body, strict, wf.CronWorkflowKind)
 }
 
 // SplitClusterWorkflowTemplateYAMLFile is a helper to split a body into multiple cluster workflow template objects
 func SplitClusterWorkflowTemplateYAMLFile(ctx context.Context, body []byte, strict bool) ([]wfv1.ClusterWorkflowTemplate, error) {
-	log := logging.RequireLoggerFromContext(ctx)
-	manifests := make([]wfv1.ClusterWorkflowTemplate, 0)
-	for _, res := range ParseObjects(ctx, body, strict) {
-		obj, err := res.Object, res.Err
-		v, ok := obj.(*wfv1.ClusterWorkflowTemplate)
-		if !ok {
-			log.WithField("name", obj.GetName()).Warn(ctx, "Object is not of kind ClusterWorkflowTemplate. Ignoring...")
-			continue
-		}
-		if err != nil { // only returns parsing errors for cwft types
-			return nil, err
-		}
-		manifests = append(manifests, *v)
-	}
-	return manifests, nil
+	return splitYAMLFile[wfv1.ClusterWorkflowTemplate](ctx, body, strict, wf.ClusterWorkflowTemplateKind)
 }

@@ -3,22 +3,15 @@ package sync
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/argoproj/argo-workflows/v4/cmd/argo/commands/client"
 	syncpkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/sync"
-	"github.com/argoproj/argo-workflows/v4/util/errors"
 )
 
-type cliGetOpts struct {
-	syncType string // --type
-	cmName   string // --cm-name
-}
-
 func NewGetCommand() *cobra.Command {
-	opts := cliGetOpts{}
+	opts := syncOpts{}
 	command := &cobra.Command{
 		Use:   "get",
 		Short: "Get a sync limit",
@@ -31,39 +24,27 @@ func NewGetCommand() *cobra.Command {
 	argo sync get my-key --type configmap --cm-name my-configmap
 `,
 
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			opts.syncType = strings.ToUpper(opts.syncType)
-			return validateFlags(opts.syncType, opts.cmName)
-		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return GetSyncLimitCommand(cmd.Context(), args[0], &opts)
 		},
 	}
 
-	command.Flags().StringVar(&opts.syncType, "type", "", "Type of sync limit (database or configmap)")
-	command.Flags().StringVar(&opts.cmName, "cm-name", "", "ConfigMap name (required if type is configmap)")
-
-	err := command.MarkFlagRequired("type")
-	errors.CheckError(command.Context(), err)
+	opts.addTypeFlags(command)
 
 	return command
 }
 
-func GetSyncLimitCommand(ctx context.Context, key string, cliGetOpts *cliGetOpts) error {
-	ctx, apiClient, err := client.NewAPIClient(ctx)
-	if err != nil {
-		return err
-	}
-	serviceClient, err := apiClient.NewSyncServiceClient(ctx)
+func GetSyncLimitCommand(ctx context.Context, key string, cliOpts *syncOpts) error {
+	ctx, serviceClient, err := newSyncServiceClient(ctx)
 	if err != nil {
 		return err
 	}
 
 	req := &syncpkg.GetSyncLimitRequest{
-		CmName:    cliGetOpts.cmName,
+		CmName:    cliOpts.cmName,
 		Namespace: client.Namespace(ctx),
 		Key:       key,
-		Type:      syncpkg.SyncConfigType(syncpkg.SyncConfigType_value[cliGetOpts.syncType]),
+		Type:      cliOpts.configType(),
 	}
 
 	resp, err := serviceClient.GetSyncLimit(ctx, req)

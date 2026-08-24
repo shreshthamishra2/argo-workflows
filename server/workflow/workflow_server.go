@@ -559,149 +559,87 @@ func (s *workflowServer) ResubmitWorkflow(ctx context.Context, req *workflowpkg.
 	return created, nil
 }
 
-func (s *workflowServer) ResumeWorkflow(ctx context.Context, req *workflowpkg.WorkflowResumeRequest) (*wfv1.Workflow, error) {
+// operateOnWorkflow fetches and validates the named workflow, runs operation against it, and returns the resulting workflow
+func (s *workflowServer) operateOnWorkflow(ctx context.Context, namespace, name string, operation func(wfClient versioned.Interface, wf *wfv1.Workflow) error) (*wfv1.Workflow, error) {
 	wfClient := auth.GetWfClient(ctx)
-	wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, req.Name, "", metav1.GetOptions{})
+	wf, err := s.getWorkflow(ctx, wfClient, namespace, name, "", metav1.GetOptions{})
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
 
-	err = s.validateWorkflow(wf)
-	if err != nil {
+	if err = s.validateWorkflow(wf); err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
 
-	err = util.ResumeWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), s.hydrator, wf.Name, req.NodeFieldSelector)
-	if err != nil {
-		logger := logging.RequireLoggerFromContext(ctx)
-		logger.WithFields(logging.Fields{"name": wf.Name}).WithError(err).Warn(ctx, "Failed to resume")
-		return nil, sutils.ToStatusError(err, codes.Internal)
+	if err = operation(wfClient, wf); err != nil {
+		return nil, err
 	}
 
-	wf, err = wfClient.ArgoprojV1alpha1().Workflows(req.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	wf, err = wfClient.ArgoprojV1alpha1().Workflows(namespace).Get(ctx, wf.Name, metav1.GetOptions{})
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
-
 	return wf, nil
+}
+
+func (s *workflowServer) ResumeWorkflow(ctx context.Context, req *workflowpkg.WorkflowResumeRequest) (*wfv1.Workflow, error) {
+	return s.operateOnWorkflow(ctx, req.Namespace, req.Name, func(wfClient versioned.Interface, wf *wfv1.Workflow) error {
+		if err := util.ResumeWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), s.hydrator, wf.Name, req.NodeFieldSelector); err != nil {
+			logger := logging.RequireLoggerFromContext(ctx)
+			logger.WithFields(logging.Fields{"name": wf.Name}).WithError(err).Warn(ctx, "Failed to resume")
+			return sutils.ToStatusError(err, codes.Internal)
+		}
+		return nil
+	})
 }
 
 func (s *workflowServer) SuspendWorkflow(ctx context.Context, req *workflowpkg.WorkflowSuspendRequest) (*wfv1.Workflow, error) {
-	wfClient := auth.GetWfClient(ctx)
-
-	wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, req.Name, "", metav1.GetOptions{})
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-
-	err = s.validateWorkflow(wf)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
-	}
-
-	err = util.SuspendWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(wf.Namespace), wf.Name)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-
-	wf, err = wfClient.ArgoprojV1alpha1().Workflows(req.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-
-	return wf, nil
+	return s.operateOnWorkflow(ctx, req.Namespace, req.Name, func(wfClient versioned.Interface, wf *wfv1.Workflow) error {
+		err := util.SuspendWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(wf.Namespace), wf.Name)
+		return sutils.ToStatusError(err, codes.Internal)
+	})
 }
 
 func (s *workflowServer) TerminateWorkflow(ctx context.Context, req *workflowpkg.WorkflowTerminateRequest) (*wfv1.Workflow, error) {
-	wfClient := auth.GetWfClient(ctx)
-
-	wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, req.Name, "", metav1.GetOptions{})
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-
-	err = s.validateWorkflow(wf)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
-	}
-
-	err = util.TerminateWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), wf.Name)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-
-	wf, err = wfClient.ArgoprojV1alpha1().Workflows(req.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-	return wf, nil
+	return s.operateOnWorkflow(ctx, req.Namespace, req.Name, func(wfClient versioned.Interface, wf *wfv1.Workflow) error {
+		err := util.TerminateWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), wf.Name)
+		return sutils.ToStatusError(err, codes.Internal)
+	})
 }
 
 func (s *workflowServer) StopWorkflow(ctx context.Context, req *workflowpkg.WorkflowStopRequest) (*wfv1.Workflow, error) {
-	wfClient := auth.GetWfClient(ctx)
-	wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, req.Name, "", metav1.GetOptions{})
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-	err = s.validateWorkflow(wf)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
-	}
-	err = util.StopWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), s.hydrator, wf.Name, req.NodeFieldSelector, req.Message)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-
-	wf, err = wfClient.ArgoprojV1alpha1().Workflows(req.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-	return wf, nil
+	return s.operateOnWorkflow(ctx, req.Namespace, req.Name, func(wfClient versioned.Interface, wf *wfv1.Workflow) error {
+		err := util.StopWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), s.hydrator, wf.Name, req.NodeFieldSelector, req.Message)
+		return sutils.ToStatusError(err, codes.Internal)
+	})
 }
 
 func (s *workflowServer) SetWorkflow(ctx context.Context, req *workflowpkg.WorkflowSetRequest) (*wfv1.Workflow, error) {
-	wfClient := auth.GetWfClient(ctx)
-	wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, req.Name, "", metav1.GetOptions{})
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-	err = s.validateWorkflow(wf)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
-	}
-
-	phaseToSet := wfv1.NodePhase(req.Phase)
-	switch phaseToSet {
-	case wfv1.NodeSucceeded, wfv1.NodeFailed, wfv1.NodeError, "":
-		// Do nothing, passes validation
-	default:
-		return nil, sutils.ToStatusError(fmt.Errorf("%s is an invalid phase to set to", req.Phase), codes.InvalidArgument)
-	}
-
-	outputParams := make(map[string]string)
-	if req.OutputParameters != "" {
-		err = json.Unmarshal([]byte(req.OutputParameters), &outputParams)
-		if err != nil {
-			return nil, sutils.ToStatusError(fmt.Errorf("unable to parse output parameter set request: %w", err), codes.InvalidArgument)
+	return s.operateOnWorkflow(ctx, req.Namespace, req.Name, func(wfClient versioned.Interface, wf *wfv1.Workflow) error {
+		phaseToSet := wfv1.NodePhase(req.Phase)
+		switch phaseToSet {
+		case wfv1.NodeSucceeded, wfv1.NodeFailed, wfv1.NodeError, "":
+			// Do nothing, passes validation
+		default:
+			return sutils.ToStatusError(fmt.Errorf("%s is an invalid phase to set to", req.Phase), codes.InvalidArgument)
 		}
-	}
 
-	operation := util.SetOperationValues{
-		Phase:            phaseToSet,
-		Message:          req.Message,
-		OutputParameters: outputParams,
-	}
+		outputParams := make(map[string]string)
+		if req.OutputParameters != "" {
+			if err := json.Unmarshal([]byte(req.OutputParameters), &outputParams); err != nil {
+				return sutils.ToStatusError(fmt.Errorf("unable to parse output parameter set request: %w", err), codes.InvalidArgument)
+			}
+		}
 
-	err = util.SetWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), s.hydrator, wf.Name, req.NodeFieldSelector, operation)
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
+		operation := util.SetOperationValues{
+			Phase:            phaseToSet,
+			Message:          req.Message,
+			OutputParameters: outputParams,
+		}
 
-	wf, err = wfClient.ArgoprojV1alpha1().Workflows(req.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
-	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
-	}
-	return wf, nil
+		err := util.SetWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), s.hydrator, wf.Name, req.NodeFieldSelector, operation)
+		return sutils.ToStatusError(err, codes.Internal)
+	})
 }
 
 func (s *workflowServer) LintWorkflow(ctx context.Context, req *workflowpkg.WorkflowLintRequest) (*wfv1.Workflow, error) {

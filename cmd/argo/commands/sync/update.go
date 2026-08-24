@@ -3,7 +3,6 @@ package sync
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -12,14 +11,8 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/errors"
 )
 
-type cliUpdateOpts struct {
-	limit    int32  // --limit
-	syncType string // --type
-	cmName   string // --cm-name
-}
-
 func NewUpdateCommand() *cobra.Command {
-	opts := cliUpdateOpts{}
+	opts := syncOpts{}
 
 	command := &cobra.Command{
 		Use:   "update",
@@ -33,35 +26,21 @@ func NewUpdateCommand() *cobra.Command {
 	argo sync update my-key --type configmap --cm-name my-configmap --size-limit 20
 `,
 
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			opts.syncType = strings.ToUpper(opts.syncType)
-			return validateFlags(opts.syncType, opts.cmName)
-		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return UpdateSyncLimitCommand(cmd.Context(), args[0], &opts)
 		},
 	}
 
-	command.Flags().StringVar(&opts.cmName, "cm-name", "", "ConfigMap name (required if type is configmap)")
 	command.Flags().Int32Var(&opts.limit, "limit", 0, "Limit of the sync limit")
-	command.Flags().StringVar(&opts.syncType, "type", "", "Type of sync limit (database or configmap)")
+	opts.addTypeFlags(command)
 
-	ctx := command.Context()
-	err := command.MarkFlagRequired("type")
-	errors.CheckError(ctx, err)
-
-	err = command.MarkFlagRequired("limit")
-	errors.CheckError(ctx, err)
+	errors.CheckError(command.Context(), command.MarkFlagRequired("limit"))
 
 	return command
 }
 
-func UpdateSyncLimitCommand(ctx context.Context, key string, cliOpts *cliUpdateOpts) error {
-	ctx, apiClient, err := client.NewAPIClient(ctx)
-	if err != nil {
-		return err
-	}
-	serviceClient, err := apiClient.NewSyncServiceClient(ctx)
+func UpdateSyncLimitCommand(ctx context.Context, key string, cliOpts *syncOpts) error {
+	ctx, serviceClient, err := newSyncServiceClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -71,7 +50,7 @@ func UpdateSyncLimitCommand(ctx context.Context, key string, cliOpts *cliUpdateO
 		Namespace: client.Namespace(ctx),
 		Key:       key,
 		Limit:     cliOpts.limit,
-		Type:      syncpkg.SyncConfigType(syncpkg.SyncConfigType_value[cliOpts.syncType]),
+		Type:      cliOpts.configType(),
 	}
 
 	resp, err := serviceClient.UpdateSyncLimit(ctx, req)

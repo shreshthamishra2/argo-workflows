@@ -3,13 +3,12 @@ package eventsource
 import (
 	"context"
 	"encoding/json"
-	"io"
 
 	eventsv1a1 "github.com/argoproj/argo-events/pkg/apis/events/v1alpha1"
 	"google.golang.org/grpc/codes"
 	corev1 "k8s.io/api/core/v1"
-	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/watch"
 
 	eventsourcepkg "github.com/argoproj/argo-workflows/v4/pkg/apiclient/eventsource"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
@@ -113,24 +112,9 @@ func (e *eventSourceServer) WatchEventSources(in *eventsourcepkg.ListEventSource
 	if err != nil {
 		return sutils.ToStatusError(err, codes.Internal)
 	}
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case event, open := <-watcher.ResultChan():
-			if !open {
-				return sutils.ToStatusError(io.EOF, codes.ResourceExhausted)
-			}
-			es, ok := event.Object.(*eventsv1a1.EventSource)
-			if !ok {
-				return sutils.ToStatusError(apierr.FromObject(event.Object), codes.Internal)
-			}
-			err := srv.Send(&eventsourcepkg.EventSourceWatchEvent{Type: string(event.Type), Object: es})
-			if err != nil {
-				return sutils.ToStatusError(err, codes.Internal)
-			}
-		}
-	}
+	return sutils.RelayWatchEvents(ctx, watcher, func(eventType watch.EventType, es *eventsv1a1.EventSource) error {
+		return srv.Send(&eventsourcepkg.EventSourceWatchEvent{Type: string(eventType), Object: es})
+	})
 }
 
 func NewEventSourceServer() eventsourcepkg.EventSourceServiceServer {
